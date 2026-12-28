@@ -65,6 +65,34 @@
     }
   }
 
+  // 克隆出的 <img> 是全新节点，即使原图已缓存也需异步加载/解码位图。
+  // 打印前必须等它们就绪，否则打印预览里图片是空白。
+  function waitForImagesReady(root, timeoutMs) {
+    var imgs = root.querySelectorAll ? root.querySelectorAll('img') : [];
+    if (imgs.length === 0) return Promise.resolve();
+    var tasks = [];
+    Array.prototype.forEach.call(imgs, function (img) {
+      img.setAttribute('loading', 'eager');
+      tasks.push(waitImageReady(img));
+    });
+    return Promise.race([
+      Promise.all(tasks),
+      new Promise(function (resolve) { setTimeout(resolve, timeoutMs); })
+    ]);
+  }
+
+  function waitImageReady(img) {
+    if (img.complete) return Promise.resolve();
+    return new Promise(function (resolve) {
+      var settle = function () { resolve(); };
+      img.addEventListener('load', settle, { once: true });
+      img.addEventListener('error', settle, { once: true });
+      if (typeof img.decode === 'function') {
+        img.decode().then(settle).catch(function () { });
+      }
+    });
+  }
+
   // ========== 打印样式注入 ==========
   function injectPrintStyles() {
     if (printStylesInjected) return;
@@ -249,7 +277,6 @@
     document.body.style.setProperty('height', 'auto', 'important');
 
     injectPrintStyles();
-    window.print();
 
     var done = function () {
       styleBackups.forEach(function (b) { b.el.style.cssText = b.cssText; });
@@ -261,8 +288,14 @@
       window.removeEventListener('afterprint', done);
       clearTimeout(ft);
     };
-    window.addEventListener('afterprint', done);
-    var ft = setTimeout(done, 5000);
+    var ft = null;
+
+    // 等克隆出的图片全部加载/解码就绪后再打印，避免打印预览里图片空白。
+    waitForImagesReady(container, 4000).then(function () {
+      window.print();
+      window.addEventListener('afterprint', done);
+      ft = setTimeout(done, 5000);
+    });
   }
 
   // ================================================================
